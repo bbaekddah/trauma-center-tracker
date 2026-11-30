@@ -592,8 +592,8 @@ function reqIsForMe(r){
     ((r.to==='admin' && isAdmin(state.me)) || (r.to==='second' && state.me===SECOND_APPROVER));
 }
 function reqBannerHtml(){
-  const n = (state.imgReqs||[]).filter(reqIsForMe).length;
-  return n ? `<div class="req-banner" id="req-banner"><span>📨 사진 수정 승인 요청 ${n}건</span><span>›</span></div>` : '';
+  const n = (state.imgReqs||[]).filter(reqIsForMe).length + (state.extraDeposits||[]).filter(depositIsForMe).length;
+  return n ? `<div class="req-banner" id="req-banner"><span>📨 승인 요청 ${n}건</span><span>›</span></div>` : '';
 }
 function openImageRequestForm(item){
   const to = isAdmin(state.me) ? 'second' : 'admin';
@@ -710,12 +710,13 @@ async function openRequestInbox(){
   document.body.appendChild(overlay);
   overlay.addEventListener('click', e=>{ if(e.target===overlay) overlay.remove(); });
   const mine = (state.imgReqs||[]).filter(reqIsForMe);
+  const myDeps = (state.extraDeposits||[]).filter(depositIsForMe);
   const rows = await Promise.all(mine.map(async r=>{
     const [payload, md] = await Promise.all([getJSON('imgreq:'+r.id, true, null), loadMonth(r.date.slice(0,7))]);
     return {r, payload, cur: md.items.find(x=>x.id===r.ckId)};
   }));
   const thumbsHtml = arr=> (arr||[]).filter(Boolean).map(t=>`<img src="${t}" style="width:52px;height:52px;border-radius:9px;object-fit:cover;">`).join('');
-  const body = rows.length ? rows.map(({r,payload,cur})=>`
+  const imgBody = rows.length ? rows.map(({r,payload,cur})=>`
     <div style="padding:12px 0;border-top:1px solid var(--line);" data-rid="${r.id}">
       <div style="font-size:13px;font-weight:700;">${esc(displayName(r.owner))} · ${r.type==='diet'?'🍱 식단':'🏋️ 운동'} ${esc(r.date.slice(5))}</div>
       ${(payload && cur) ? `
@@ -731,12 +732,32 @@ async function openRequestInbox(){
         </div>` : `
         <div style="font-size:12px;color:var(--ink-muted);margin:8px 0;">요청 데이터가 사라졌어요.</div>
         <button class="btn btn-ghost" data-act="reject">정리하기</button>`}
-    </div>`).join('') : '<div class="empty-state">처리할 요청이 없어요.</div>';
-  overlay.innerHTML = `<div class="sheet"><h3>📨 사진 수정 승인 요청</h3>
+    </div>`).join('') : '';
+  const depBody = myDeps.map(x=>`
+    <div style="padding:12px 0;border-top:1px solid var(--line);" data-did="${x.id}">
+      <div style="font-size:13px;font-weight:700;">💰 ${esc(displayName(x.member))} · 추가 입금 ₩${(x.amount||0).toLocaleString()}</div>
+      <div style="font-size:12px;color:var(--ink-muted);margin:6px 0 8px;">입금일 ${esc((x.depositDate||'').slice(5))} · 사유: ${esc(x.reason||'-')}</div>
+      <div style="display:flex;gap:8px;">
+        <button class="btn btn-ghost" data-dact="reject" style="flex:1;">거절</button>
+        <button class="btn btn-accent" data-dact="approve" style="flex:1;">승인</button>
+      </div>
+    </div>`).join('');
+  const body = (imgBody + depBody) || '<div class="empty-state">처리할 요청이 없어요.</div>';
+  overlay.innerHTML = `<div class="sheet"><h3>📨 승인 요청</h3>
     <div id="rq-warn"></div>
     <div style="max-height:58vh;overflow:auto;">${body}</div>
     <div class="sheet-actions"><button class="btn btn-accent" id="rq-x">닫기</button></div></div>`;
   overlay.querySelector('#rq-x').onclick = ()=>{ overlay.remove(); render(); };
+  overlay.querySelectorAll('[data-did]').forEach(box=>{
+    box.querySelectorAll('button[data-dact]').forEach(b=>{
+      b.onclick = async ()=>{
+        box.querySelectorAll('button').forEach(x=>x.disabled = true);
+        const ok = await decideExtraDeposit(box.dataset.did, b.dataset.dact==='approve');
+        if(!ok){ box.querySelectorAll('button').forEach(x=>x.disabled = false); overlay.querySelector('#rq-warn').innerHTML = '<div class="warn-box">처리에 실패했어요. 다시 시도해주세요.</div>'; return; }
+        overlay.remove(); render();
+      };
+    });
+  });
   overlay.querySelectorAll('[data-rid]').forEach(box=>{
     const r = mine.find(x=>x.id===box.dataset.rid);
     box.querySelectorAll('button[data-act]').forEach(b=>{
@@ -748,6 +769,108 @@ async function openRequestInbox(){
       };
     });
   });
+}
+
+// ---------- 추가 입금 기록 (승인제) ----------
+// 월별 벌금 계산에 잡히지 않는 추가 입금을 기록해서 누적 벌금 잔액에 더한다.
+// 팀원이 올리면 관리자가, 관리자가 올리면 SECOND_APPROVER(징)가 승인해야 반영된다. 모든 내역은 전체 공개.
+async function loadExtraDeposits(){
+  const d = await getJSON('extra-deposits', true, {list:[]});
+  state.extraDeposits = (d && d.list) || [];
+}
+async function mutateExtraDeposits(fn){
+  const d = await getJSON('extra-deposits', true, {list:[]});
+  const list = fn((d && d.list) || []);
+  const ok = await setJSON('extra-deposits', {list}, true);
+  if(ok) state.extraDeposits = list;
+  return !!ok;
+}
+function extraApprovedTotal(){
+  return (state.extraDeposits||[]).filter(x=>x.status==='approved').reduce((s,x)=>s+(x.amount||0), 0);
+}
+function depositIsForMe(x){
+  return x.status==='pending' && x.member!==state.me &&
+    ((x.to==='admin' && isAdmin(state.me)) || (x.to==='second' && state.me===SECOND_APPROVER));
+}
+async function decideExtraDeposit(id, approve){
+  return mutateExtraDeposits(list=> list.map(x=> x.id===id && x.status==='pending'
+    ? Object.assign({}, x, {status: approve ? 'approved' : 'rejected', decidedAt: new Date().toISOString(), decidedBy: state.me})
+    : x));
+}
+function extraDepositSectionHtml(){
+  const shown = (state.extraDeposits||[]).filter(x=>x.status==='approved' || x.status==='pending')
+    .slice().sort((a,b)=> a.depositDate < b.depositDate ? 1 : -1);
+  const rows = shown.map(x=>`
+    <div style="display:flex;gap:8px;align-items:flex-start;padding:8px 0;border-top:1px solid var(--line);font-size:12px;line-height:1.5;">
+      <div style="flex:1;min-width:0;">
+        <div><b>${esc(displayName(x.member))}</b> · ₩${(x.amount||0).toLocaleString()} <span style="color:var(--ink-muted);">· ${esc((x.depositDate||'').slice(5))}</span></div>
+        <div style="color:var(--ink-muted);">${esc(x.reason||'')}</div>
+      </div>
+      <div style="flex-shrink:0;text-align:right;font-size:11px;">
+        ${x.status==='approved'
+          ? `<span style="color:var(--accent-dark);font-weight:700;">✓ ${esc(shortName(x.decidedBy))} 승인</span>`
+          : `<span style="color:#8a6a1c;font-weight:700;">⏳ 승인 대기</span>${x.member===state.me ? `<div><button class="ci-delete-btn" data-cancel-dep="${x.id}" style="border:none;background:var(--alert-soft);color:var(--alert);font-size:10.5px;font-weight:700;padding:3px 8px;border-radius:6px;cursor:pointer;font-family:inherit;margin-top:4px;">요청 취소</button></div>` : ''}`}
+      </div>
+    </div>`).join('');
+  return `<div style="padding:0 18px 12px;">
+    <button class="btn btn-ghost btn-block" id="open-extra-deposit">➕ 추가 입금 기록</button>
+    ${shown.length ? `<div class="section-title" style="padding:12px 0 2px;">추가 입금 내역</div>${rows}` : ''}
+  </div>`;
+}
+function bindExtraDepositUI(){
+  const b = document.getElementById('open-extra-deposit');
+  if(b) b.onclick = openExtraDepositForm;
+  document.querySelectorAll('[data-cancel-dep]').forEach(btn=>{
+    btn.onclick = async ()=>{
+      const ok = await confirmDialog('이 추가 입금 요청을 취소할까요?', '요청 취소');
+      if(!ok) return;
+      await mutateExtraDeposits(list=> list.filter(x=> !(x.id===btn.dataset.cancelDep && x.member===state.me && x.status==='pending')));
+      render();
+    };
+  });
+}
+function openExtraDepositForm(){
+  const to = isAdmin(state.me) ? 'second' : 'admin';
+  if(to==='second' && !state.members.some(m=>m.name===SECOND_APPROVER)){
+    alert('승인자('+SECOND_APPROVER+')님이 아직 가입 전이라 요청을 보낼 수 없어요.'); return;
+  }
+  const approverLabel = to==='admin' ? '관리자' : displayName(SECOND_APPROVER);
+  const today = dateStr(new Date());
+  const overlay = document.createElement('div');
+  overlay.className = 'overlay';
+  overlay.innerHTML = `
+    <div class="sheet">
+      <button class="close-x" id="ed-close">✕</button>
+      <h3>➕ 추가 입금 기록</h3>
+      <p style="font-size:12px;color:var(--ink-muted);margin-top:-8px;">${esc(approverLabel)}님이 승인하면 누적 벌금 잔액에 더해지고, 내역은 모든 멤버에게 공개돼요.</p>
+      <div class="field"><label>입금 금액</label><input type="text" inputmode="numeric" id="ed-amount" placeholder="예: 40,000"></div>
+      <div class="field"><label>입금 날짜</label><input type="date" id="ed-date" value="${today}" max="${today}"></div>
+      <div class="field"><label>사유 (필수)</label><input type="text" id="ed-reason" maxlength="60" placeholder="예: 식단 날짜 불일치 20건 정리"></div>
+      <div id="ed-warning"></div>
+      <div class="sheet-actions">
+        <button class="btn btn-ghost" id="ed-cancel">취소</button>
+        <button class="btn btn-accent" id="ed-submit">요청 보내기</button>
+      </div>
+    </div>`;
+  document.body.appendChild(overlay);
+  overlay.addEventListener('click', e=>{ if(e.target===overlay) overlay.remove(); });
+  overlay.querySelector('#ed-close').onclick = ()=>overlay.remove();
+  overlay.querySelector('#ed-cancel').onclick = ()=>overlay.remove();
+  attachMoneyFormatting(overlay.querySelector('#ed-amount'));
+  overlay.querySelector('#ed-submit').onclick = async ()=>{
+    const warn = overlay.querySelector('#ed-warning');
+    const amount = parseMoney(overlay.querySelector('#ed-amount').value);
+    const depositDate = overlay.querySelector('#ed-date').value || today;
+    const reason = overlay.querySelector('#ed-reason').value.trim();
+    if(amount<=0 || amount>1000000){ warn.innerHTML = '<div class="warn-box">금액을 확인해주세요. (1원 ~ 100만원)</div>'; return; }
+    if(reason.length<2){ warn.innerHTML = '<div class="warn-box">사유를 적어주세요.</div>'; return; }
+    const btn = overlay.querySelector('#ed-submit'); btn.disabled = true; btn.textContent = '보내는 중…';
+    const rec = {id:'ed_'+Date.now()+'_'+Math.random().toString(36).slice(2,7), member:state.me, amount, depositDate, reason, to, status:'pending', createdAt:new Date().toISOString()};
+    const ok = await mutateExtraDeposits(list=> list.concat([rec]));
+    if(!ok){ btn.disabled = false; btn.textContent = '요청 보내기'; warn.innerHTML = '<div class="warn-box">저장에 실패했어요 (서버 오류). 잠시 후 다시 시도해주세요.</div>'; return; }
+    overlay.remove();
+    render();
+  };
 }
 
 // ---------- 사진 자동 파기 (3개월) ----------
@@ -1320,6 +1443,7 @@ function shell(innerHTML, bottomBar){
 async function render(){
   try{
     try{ await loadImgReqs(); }catch(e){ /* 요청 목록을 못 불러와도 화면은 계속 */ }
+    try{ await loadExtraDeposits(); }catch(e){}
     if(state.tab==='feed') return await renderFeed();
     if(state.tab==='cal') return await renderCalendar();
     if(state.tab==='dash') return await renderDashboard();
@@ -2177,7 +2301,8 @@ async function renderDashboard(){
   carriedOverdue.sort((a,b)=> a.ym<b.ym?-1:1);
   await loadCheatDays();
   const poolUsed = state.cheatDays.reduce((s,c)=>s+c.poolUsed,0);
-  const poolBalance = poolAccrued - poolUsed;
+  const extraTotal = extraApprovedTotal();   // 승인된 추가 입금
+  const poolBalance = poolAccrued + extraTotal - poolUsed;
   const pct = Math.min(100, Math.round(poolBalance/50000*100));
 
   const paymentsThisMonth = await loadPayments(ym);
@@ -2317,9 +2442,10 @@ async function renderDashboard(){
       <div class="amount mono">₩${poolBalance.toLocaleString()}</div>
       <div class="pool-bar"><div class="fill" style="width:${pct}%"></div></div>
       <div class="hint">5만원 모이면 치팅데이! (${pct}%)</div>
-      <div class="pool-subline">지금까지 벌금 총 누계 ₩${poolAccrued.toLocaleString()} · 사용 ₩${poolUsed.toLocaleString()}</div>
+      <div class="pool-subline">지금까지 벌금 총 누계 ₩${poolAccrued.toLocaleString()}${extraTotal>0 ? ` + 추가 입금 ₩${extraTotal.toLocaleString()}` : ''} · 사용 ₩${poolUsed.toLocaleString()}</div>
       ${poolBalance>=50000 ? `<div class="cheat-ready">🎉 치팅데이 가능해요!<button id="open-cheat">정산 기록하기</button></div>` : ''}
     </div>
+    ${extraDepositSectionHtml()}
     <div class="section-title" style="padding:0 18px;">이번달 전체 현황 요약</div>
     ${vacationBanner}
     ${awardsBanner}
@@ -2337,6 +2463,7 @@ async function renderDashboard(){
   if(cheatBtn) cheatBtn.onclick = ()=>openCheatForm(poolBalance, null, ym);
   document.getElementById('open-cheat-manual').onclick = ()=>openCheatForm(poolBalance, null, ym);
   document.getElementById('rule-info-btn').onclick = openRuleInfo;
+  bindExtraDepositUI();
   document.querySelectorAll('.pay-toggle-btn').forEach(btn=>{
     btn.onclick = async ()=>{
       btn.disabled = true;
