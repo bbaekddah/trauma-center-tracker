@@ -1592,7 +1592,7 @@ function openCheckinForm(typeArg, existingItem){
     <div class="sheet">
       <button class="close-x" id="ci-close">✕</button>
       <h3>${isEdit ? '✏️ 체크인 수정' : (type==='workout' ? '🏋️ 운동 체크인' : '🍱 식단 체크인')}</h3>
-      ${isEdit ? `<p style="font-size:12px;color:var(--ink-muted);margin-top:-8px;">체크인은 올린 당일에만 직접 수정/삭제할 수 있어요. 사진 변경은 [사진 수정요청]으로 승인을 받아야 해요.</p>` : ''}
+      ${isEdit ? `<p style="font-size:12px;color:var(--ink-muted);margin-top:-8px;">체크인 날짜 다음날 새벽 6시까지만 직접 수정/삭제할 수 있어요. 사진 변경은 [사진 수정요청]으로 승인을 받아야 해요.</p>` : ''}
       ${type==='diet' ? (isEdit ? `
         <div class="field">
           <label>날짜</label>
@@ -1855,9 +1855,16 @@ async function deleteCheckin(id, ym){
   await saveMonth(ym);
 }
 
-function isCheckinEditable(it){
-  // 관리자도 예외 없음: 본인 기록을 올린 당일에만 직접 수정/삭제 가능. 사진 변경은 승인 요청으로만.
-  return it.member===state.me && dateStr(new Date(it.createdAt))===dateStr(new Date());
+function isCheckinEditable(it, now){
+  // 관리자도 예외 없음. 본인 기록만, "체크인 날짜 기준" 다음날 새벽 6시까지 직접 수정/삭제 가능. (예: 29일 기록 → 30일 06:00까지)
+  // 사진 변경은 승인 요청으로만.
+  if(it.member!==state.me) return false;
+  now = now || new Date();
+  const cutoff = new Date(it.date+'T00:00:00');
+  cutoff.setDate(cutoff.getDate()+1); cutoff.setHours(6,0,0,0);
+  if(now <= cutoff) return true;
+  // 운동은 지난 날짜로도 등록할 수 있어서, 잘못 올린 경우를 위해 "올린 당일"에는 수정/삭제를 허용한다. (식단은 해당 없음)
+  return it.type==='workout' && !!it.createdAt && dateStr(new Date(it.createdAt))===dateStr(now);
 }
 
 // ---------- CALENDAR TAB ----------
