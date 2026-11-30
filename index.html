@@ -256,6 +256,17 @@
   .field input[type=text], .field input[type=number], .field input[type=date], .field input[type=time]{
     width:100%; padding:10px 11px; border:1px solid var(--line); border-radius:9px; font-family:inherit; font-size:14px; background:var(--bg);
   }
+  /* iOS 사파리는 날짜/시간 입력창을 자체 크기로 그려서 width:100%를 무시하고 오른쪽으로 삐져나옴 → 네이티브 스타일을 풀고 폭을 강제 */
+  .field input[type=date], .field input[type=time]{
+    -webkit-appearance:none; appearance:none;
+    display:block; min-width:0; max-width:100%; margin:0;
+    height:42px; line-height:normal; text-align:left;
+  }
+  .field input[type=date]::-webkit-date-and-time-value, .field input[type=time]::-webkit-date-and-time-value{
+    text-align:left; margin:0; padding:0; min-height:1.2em;
+  }
+  .field input[type=date]::-webkit-datetime-edit, .field input[type=time]::-webkit-datetime-edit{padding:0;}
+  .field input[type=number]{min-width:0; max-width:100%;}
   .seg{display:flex; gap:8px;}
   .seg button{flex:1; padding:10px; border:1px solid var(--line); background:var(--surface); border-radius:9px; font-family:inherit; font-weight:700; font-size:13.5px; cursor:pointer; color:var(--ink-muted);}
   .seg button.on{background:var(--accent); border-color:var(--accent); color:#fff;}
