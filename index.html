@@ -430,7 +430,7 @@ const FIREBASE_NOT_CONFIGURED = firebaseConfig.apiKey === "YOUR_API_KEY" || fire
       try{
         await ready();
         const encPrefix = encodeKey(prefix);
-        const snap = await db.ref(ROOT).orderByKey().startAt(encPrefix).endAt(encPrefix + '').once('value');
+        const snap = await db.ref(ROOT).orderByKey().startAt(encPrefix).endAt(encPrefix + '\uf8ff').once('value');
         const keys = [];
         snap.forEach(child=>{ if(child.key !== '_ping') keys.push(child.key); });
         return {keys};
@@ -536,6 +536,20 @@ async function sset(key, value, shared, opts){
 async function slist(prefix, shared){
   try{ const r = await window.storage.list(prefix, shared); return r ? r.keys : []; }
   catch(e){ return []; }
+}
+// 데이터가 있는 달 목록. 서버 목록 조회가 비어 나오면(범위 조회 문제 등) 서비스 시작월(2026-07)부터
+// 이번 달까지 실제로 데이터가 있는 달만 직접 확인해서 채운다. (누적 벌금 합산이 0으로 깨지는 것을 방지)
+async function listMonthKeys(){
+  const keys = await slist('checkin-index:', true);
+  if(keys.length) return keys;
+  const out = [];
+  const now = new Date();
+  for(let d = new Date(2026, 6, 1); d <= now; d.setMonth(d.getMonth()+1)){
+    const k = 'checkin-index:' + d.getFullYear() + '-' + pad2(d.getMonth()+1);
+    const v = await sget(k, true);
+    if(v != null) out.push(k);
+  }
+  return out;
 }
 async function getJSON(key, shared, fallback){
   const v = await sget(key, shared);
@@ -2054,7 +2068,7 @@ async function renderDashboard(){
   const monthData = await loadMonth(ym);
 
   // pool: sum fines across all months (확정된 것만 - 진행중 주차/달은 제외)
-  const allKeys = await slist('checkin-index:', true);
+  const allKeys = await listMonthKeys();
   let poolAccrued = 0;
   const carriedOverdue = [];
   for(const k of allKeys){
