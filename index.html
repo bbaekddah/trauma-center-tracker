@@ -1467,6 +1467,11 @@ function checkinCardHtml(it, compact){
   const pend = (state.imgReqs||[]).find(r=>r.ckId===it.id && r.status==='pending');
   const rej = (state.imgReqs||[]).find(r=>r.ckId===it.id && r.status==='rejected' && Date.now()-new Date(r.decidedAt||r.at).getTime() < 3*86400000);
   const reqLabel = pend ? '⏳ 사진 수정 승인 대기중' : (rej ? '↩️ 사진 수정 요청이 거절됐어요' : '');
+  // 등록 시각은 화면에 표시하지 않는다. (사진 수정 승인 표시와 메모만 한 줄로)
+  const row2Parts = [];
+  if(it.imgEdit) row2Parts.push(`<span class="img-edit-tag">✎ ${fmtMDHM(it.imgEdit.at)} · ${esc(shortName(it.imgEdit.by))} 승인</span>`);
+  if(it.note) row2Parts.push(esc(it.note));
+  const row2Html = row2Parts.length ? `<div class="row2">${row2Parts.join(' · ')}</div>` : '';
   let btns = '';
   if(editable) btns += `<button class="ci-edit-btn" data-id="${it.id}">수정</button>`;
   if(own && !pend) btns += `<button class="ci-imgreq-btn" data-id="${it.id}">사진 수정요청</button>`;
@@ -1480,7 +1485,7 @@ function checkinCardHtml(it, compact){
     ${imgHtml}
     <div class="checkin-meta">
       <div class="row1"><span class="mini-icon">${iconFor(it.member)}</span>${esc(displayName(it.member))} <span class="type-chip ${chipClass}">${chipLabel}</span></div>
-      <div class="row2">${it.time || ''}${it.imgEdit ? ` <span class="img-edit-tag">✎ ${fmtMDHM(it.imgEdit.at)} · ${esc(shortName(it.imgEdit.by))} 승인</span>` : ''}${it.note ? ' · '+esc(it.note) : ''}</div>
+      ${row2Html}
       ${reqLabel ? `<div class="row2" style="color:#8a6a1c;">${reqLabel}</div>` : ''}
       ${btns ? `<div class="ci-actions">${btns}</div>` : ''}
     </div>
